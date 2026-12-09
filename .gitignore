@@ -1,0 +1,5 @@
+/target/
+__pycache__/
+*.pyc
+/images/core/mkosi.output/
+/images/core/mkosi.cache/
