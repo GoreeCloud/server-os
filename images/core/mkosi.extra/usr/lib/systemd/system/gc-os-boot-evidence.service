@@ -1,0 +1,13 @@
+[Unit]
+Description=GoreeCloud development image boot marker (not attestation)
+After=local-fs.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/gc-os status --json
+StandardOutput=journal+console
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+[Install]
+WantedBy=multi-user.target
