@@ -1,0 +1,20 @@
+name: Isolated image qualification
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  amd64-image-smoke:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'foundation/core-image-preview'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.85.0 --profile minimal
+      - run: cargo +1.85.0 build --release --locked --offline
+      - run: python3 -m unittest discover -s tests -v
+      - name: Qualify builder and attempt unsigned isolated image
+        run: bash tools/ci-image.sh
