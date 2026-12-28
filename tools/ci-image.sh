@@ -17,13 +17,13 @@ test "$(df -Pk "$work" | awk 'NR==2 {print $4}')" -ge 8388608
 sudo -n apt-get update -qq
 sudo -n apt-get install -y --no-install-recommends \
     debian-archive-keyring systemd-container systemd-ukify systemd-boot-efi systemd-boot \
-    python3-pefile qemu-system-x86 ovmf dosfstools mtools e2fsprogs \
+    python3-pefile python3-guestfs qemu-system-x86 ovmf dosfstools mtools e2fsprogs \
     btrfs-progs zstd uidmap ca-certificates curl git
 command -v bootctl >/dev/null
 bootctl --version | head -1
 systemd-repart --version | head -1
 qemu-system-x86_64 --version | head -1
-dpkg-query -W -f='${Package} ${Version}\n' systemd systemd-ukify qemu-system-x86 ovmf debian-archive-keyring
+dpkg-query -W -f='${Package} ${Version}\n' systemd systemd-ukify qemu-system-x86 ovmf debian-archive-keyring python3-guestfs libguestfs0t64
 
 # Bootstrap the trixie keys through the Ubuntu-provided Debian bookworm trust
 # anchor and authenticated APT package metadata, never via an unsigned import.
@@ -89,4 +89,6 @@ test -f "$image" && test ! -L "$image"
 test -r "$image"
 sha256sum "$image"
 cd "$src"
+# Unprivileged, network-disabled appliance; fail closed if unavailable.
+timeout 300s env -u PYTHONPATH LIBGUESTFS_BACKEND_SETTINGS=force_tcg /usr/bin/python3 tools/image-audit.py "$image"
 python3 tools/boot-smoke.py "$image" /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd

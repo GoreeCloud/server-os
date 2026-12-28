@@ -1,0 +1,113 @@
+import importlib.util
+from pathlib import Path
+import stat
+import tempfile
+import unittest
+from unittest.mock import patch, MagicMock
+import sys
+
+P = Path(__file__).resolve().parents[1] / "tools/image-audit.py"
+S = importlib.util.spec_from_file_location("image_audit", P)
+M = importlib.util.module_from_spec(S)
+S.loader.exec_module(M)
+
+PASSWD = b"root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n"
+SHADOW = b"root:!:1:0:99999:7:::\ndaemon:*:1:0:99999:7:::\n"
+
+class Fixture:
+    def __init__(self):
+        self.files = {"/etc/passwd": PASSWD, "/etc/shadow": SHADOW,
+                      "/etc/ssh/sshd_config.d/00-goreecloud.conf": M.SSH_POLICY}
+        self.links = {"/etc/systemd/system/" + n: "/dev/null" for n in M.MASKS}
+        self.dirs = {"/etc": [], "/etc/ssh": ["sshd_config", "sshd_config.d"],
+                     "/etc/ssh/sshd_config.d": ["00-goreecloud.conf"],
+                     "/etc/systemd": [], "/etc/systemd/system": [],
+                     "/root": [], "/home": []}
+    def lstatns(self, path):
+        if path in self.files:
+            return {"st_mode": stat.S_IFREG, "st_size": len(self.files[path])}
+        if path in self.links:
+            return {"st_mode": stat.S_IFLNK}
+        if path in self.dirs:
+            return {"st_mode": stat.S_IFDIR}
+        raise RuntimeError("fixture missing")
+    def read_file(self, path):
+        return self.files[path]
+    def ls(self, path):
+        return self.dirs[path]
+    def readlink(self, path):
+        return self.links[path]
+
+class AuditTests(unittest.TestCase):
+    def test_baseline(self):
+        self.assertTrue(all(M.check_root(Fixture()).values()))
+    def test_blank_password(self):
+        self.assertFalse(M.accounts_ok(PASSWD, SHADOW.replace(b"root:!:", b"root::")))
+    def test_hash_password(self):
+        self.assertFalse(M.accounts_ok(PASSWD, SHADOW.replace(b"root:!:", b"root:hash:")))
+    def test_extra_uid_zero(self):
+        self.assertFalse(M.accounts_ok(PASSWD.replace(b"daemon:x:1:", b"daemon:x:0:"), SHADOW))
+    def test_user_account(self):
+        self.assertFalse(M.accounts_ok(PASSWD.replace(b"daemon:x:1:", b"daemon:x:1000:"), SHADOW))
+    def test_duplicate_account(self):
+        with self.assertRaises(ValueError):
+            M.accounts_ok(PASSWD + PASSWD, SHADOW)
+    def test_missing_shadow_account(self):
+        self.assertFalse(M.accounts_ok(PASSWD, SHADOW.splitlines()[0]))
+    def test_wrong_mask(self):
+        g = Fixture()
+        g.links["/etc/systemd/system/ssh.service"] = "/bad"
+        self.assertFalse(M.check_root(g)["ssh_masks"])
+    def test_extra_dropin(self):
+        g = Fixture()
+        g.dirs["/etc/ssh/sshd_config.d"].append("01-unsafe.conf")
+        self.assertFalse(M.check_root(g)["ssh_dropin"])
+    def test_host_key(self):
+        g = Fixture()
+        g.dirs["/etc/ssh"].append("ssh_host_ed25519_key")
+        self.assertFalse(M.check_root(g)["host_key_names_absent"])
+    def test_enrollment(self):
+        g = Fixture()
+        g.dirs["/root"].append(".ssh")
+        self.assertFalse(M.check_root(g)["standard_enrollment_paths_empty"])
+    def test_large_file(self):
+        g = Fixture()
+        g.files["/etc/shadow"] = b"x" * (M.MAX_FILE + 1)
+        with self.assertRaises(ValueError):
+            M.check_root(g)
+    def test_adapter_readonly_and_no_network(self):
+        g = MagicMock()
+        g.inspect_os.return_value = ["/dev/sda2"]
+        g.inspect_get_distro.return_value = "debian"
+        module = MagicMock()
+        module.GuestFS.return_value = g
+        with patch.dict(sys.modules, {"guestfs": module}), patch.object(M, "check_root", return_value={"ok": True}):
+            self.assertEqual(M.inspect(Path("/test.raw")), {"ok": True})
+        g.set_network.assert_called_once_with(False)
+        g.set_trace.assert_called_once_with(False)
+        g.add_drive_opts.assert_called_once_with("/test.raw", format="raw", readonly=True)
+        g.mount_ro.assert_called_once_with("/dev/sda2", "/")
+        g.close.assert_called_once_with()
+
+    def test_adapter_refuses_multiple_roots_and_closes(self):
+        g = MagicMock()
+        g.inspect_os.return_value = ["/dev/sda1", "/dev/sda2"]
+        module = MagicMock()
+        module.GuestFS.return_value = g
+        with patch.dict(sys.modules, {"guestfs": module}):
+            with self.assertRaises(ValueError):
+                M.inspect(Path("/test.raw"))
+        g.mount_ro.assert_not_called()
+        g.close.assert_called_once_with()
+
+    def test_symlink_image(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "file"
+            p.write_bytes(b"x")
+            l = Path(d) / "link"
+            l.symlink_to(p)
+            with self.assertRaises(ValueError):
+                M.safe_image(l)
+
+if __name__ == "__main__":
+    unittest.main()
