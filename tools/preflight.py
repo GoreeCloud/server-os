@@ -12,7 +12,7 @@ CORE = ROOT / "images" / "core"
 EXPECTED = {"Distribution": {"Distribution":"debian","Release":"trixie","Architecture":"x86-64"},
  "Output":{"Format":"disk","Output":"goreecloud-server-os-core","OutputDirectory":"mkosi.output","ImageId":"goreecloud-server-os","ImageVersion":"0.1.0-dev.1"},
  "Validation":{"Checksum":"yes"},
- "Content":{"Bootable":"yes","Bootloader":"systemd-boot","BiosBootloader":"none","RootPassword":"hashed:!","Autologin":"no","Ssh":"never","Packages":"systemd,systemd-sysv,systemd-boot,systemd-boot-efi,systemd-ukify,linux-image-amd64,dracut,dbus,iproute2,openssh-server","KernelCommandLine":"console=tty0 console=ttyS0,115200n8"}}
+ "Content":{"Bootable":"yes","Bootloader":"systemd-boot","BiosBootloader":"none","RootPassword":"hashed:!","Autologin":"no","Ssh":"never","RemoveFiles":"/etc/ssh/ssh_host_*","Packages":"systemd,systemd-sysv,systemd-boot,systemd-boot-efi,systemd-ukify,linux-image-amd64,dracut,dbus,iproute2,openssh-server","KernelCommandLine":"console=tty0 console=ttyS0,115200n8"}}
 REGULAR = {
     "mkosi.conf",
     "mkosi.extra/usr/lib/goreecloud-server-os/release",

@@ -16,9 +16,11 @@ test "$(uname -m)" = x86_64
 test "$(df -Pk "$work" | awk 'NR==2 {print $4}')" -ge 8388608
 sudo -n apt-get update -qq
 sudo -n apt-get install -y --no-install-recommends \
-    debian-archive-keyring systemd-container systemd-ukify systemd-boot-efi \
+    debian-archive-keyring systemd-container systemd-ukify systemd-boot-efi systemd-boot \
     python3-pefile qemu-system-x86 ovmf dosfstools mtools e2fsprogs \
     btrfs-progs zstd uidmap ca-certificates curl git
+command -v bootctl >/dev/null
+bootctl --version | head -1
 systemd-repart --version | head -1
 qemu-system-x86_64 --version | head -1
 dpkg-query -W -f='${Package} ${Version}\n' systemd systemd-ukify qemu-system-x86 ovmf debian-archive-keyring
