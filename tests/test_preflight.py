@@ -1,4 +1,5 @@
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -32,5 +33,45 @@ class Tests(unittest.TestCase):
         self.altered(lambda root:(root/"mkosi.extra/etc/systemd/system/ssh.service").unlink())
     def test_marker(self):
         self.altered(lambda root:(root/"mkosi.extra/usr/lib/goreecloud-server-os/release").write_text("other"))
+    def test_unit_tampering(self):
+        def change(root):
+            p=root/"mkosi.extra/usr/lib/systemd/system/gc-os-boot-evidence.service"
+            p.write_text(p.read_text().replace("NoNewPrivileges=yes", "NoNewPrivileges=no"))
+        self.altered(change)
+    def test_regular_symlink(self):
+        def change(root):
+            p=root/"mkosi.conf"
+            outside=root.parent/"outside"
+            p.rename(outside)
+            p.symlink_to(outside)
+        self.altered(change)
+    def test_directory_symlink(self):
+        def change(root):
+            p=root/"mkosi.extra"
+            outside=root.parent/"outside"
+            p.rename(outside)
+            p.symlink_to(outside, target_is_directory=True)
+        self.altered(change)
+    def test_extra_directory(self):
+        self.altered(lambda root:(root/"mkosi.conf.d").mkdir())
+    def test_fifo(self):
+        def change(root):
+            p=root/"mkosi.conf"
+            p.unlink()
+            os.mkfifo(p)
+        self.altered(change)
+    def test_unsafe_mode(self):
+        self.altered(lambda root:(root/"mkosi.conf").chmod(0o666))
+    def test_wrong_link(self):
+        def change(root):
+            p=root/"mkosi.extra/etc/systemd/system/ssh.socket"
+            p.unlink()
+            p.symlink_to("/dev/zero")
+        self.altered(change)
+    def test_root_symlink(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t)/"core"
+            root.symlink_to(M.CORE, target_is_directory=True)
+            self.assertTrue(M.check_recipe(root))
 if __name__ == "__main__":
     unittest.main()
