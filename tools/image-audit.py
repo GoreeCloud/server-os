@@ -71,6 +71,8 @@ def check_root(g):
         "/etc/systemd/system", "/root", "/home"
     )):
         raise ValueError("unexpected directory layout")
+    root_ssh_absent = ".ssh" not in g.ls("/root")
+    home_empty = not g.ls("/home")
     return {
         "accounts_locked": accounts_ok(bounded_read(g, "/etc/passwd"),
                                        bounded_read(g, "/etc/shadow")),
@@ -81,7 +83,9 @@ def check_root(g):
         "ssh_dropin": (set(g.ls("/etc/ssh/sshd_config.d")) == {"00-goreecloud.conf"}
                        and bounded_read(g, "/etc/ssh/sshd_config.d/00-goreecloud.conf") == SSH_POLICY),
         "host_key_names_absent": not any(n.startswith("ssh_host_") for n in g.ls("/etc/ssh")),
-        "standard_enrollment_paths_empty": ".ssh" not in g.ls("/root") and not g.ls("/home"),
+        "standard_enrollment_paths_empty": root_ssh_absent and home_empty,
+        "root_ssh_absent": root_ssh_absent,
+        "home_empty": home_empty,
     }
 
 

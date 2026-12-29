@@ -72,7 +72,17 @@ class AuditTests(unittest.TestCase):
     def test_enrollment(self):
         g = Fixture()
         g.dirs["/root"].append(".ssh")
-        self.assertFalse(M.check_root(g)["standard_enrollment_paths_empty"])
+        checks = M.check_root(g)
+        self.assertFalse(checks["standard_enrollment_paths_empty"])
+        self.assertFalse(checks["root_ssh_absent"])
+        self.assertTrue(checks["home_empty"])
+    def test_home_enrollment(self):
+        g = Fixture()
+        g.dirs["/home"].append(".unexpected")
+        checks = M.check_root(g)
+        self.assertFalse(checks["standard_enrollment_paths_empty"])
+        self.assertTrue(checks["root_ssh_absent"])
+        self.assertFalse(checks["home_empty"])
     def test_large_file(self):
         g = Fixture()
         g.files["/etc/shadow"] = b"x" * (M.MAX_FILE + 1)

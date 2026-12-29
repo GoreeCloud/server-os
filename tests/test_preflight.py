@@ -22,11 +22,15 @@ class Tests(unittest.TestCase):
             p=root/"mkosi.conf"
             p.write_text(p.read_text().replace("hashed:!","hashed:"))
         self.altered(change)
-    def test_host_key_cleanup_required(self):
-        def change(root):
-            p=root/"mkosi.conf"
-            p.write_text(p.read_text().replace("RemoveFiles=/etc/ssh/ssh_host_*\n",""))
-        self.altered(change)
+    def test_unenrolled_image_cleanup_required(self):
+        required = ["/etc/ssh/ssh_host_*", "/root/.ssh", "/home/*"]
+        for pattern in required:
+            with self.subTest(pattern=pattern):
+                def change(root):
+                    p=root/"mkosi.conf"
+                    p.write_text(p.read_text().replace("RemoveFiles=" + ",".join(required),
+                                                       "RemoveFiles=" + ",".join(x for x in required if x != pattern)))
+                self.altered(change)
     def test_duplicate(self):
         def change(root):
             p=root/"mkosi.conf"
