@@ -89,6 +89,27 @@ test -f "$image" && test ! -L "$image"
 test -r "$image"
 sha256sum "$image"
 cd "$src"
+# Supermin may be unable to read Ubuntu's root-only host kernel. On this
+# disposable runner, use a private byte-for-byte copy instead of changing
+# /boot permissions or running the guest inspection with root privileges.
+kernel_version=$(uname -r)
+kernel="/boot/vmlinuz-$kernel_version"
+modules="/lib/modules/$kernel_version"
+test -d "$modules"
+sudo -n test -f "$kernel"
+if [[ -r "$kernel" ]]; then
+    echo "Appliance host kernel readable"
+else
+    echo "Appliance host kernel not readable; using private runner copy"
+fi
+kernel_copy="$work/vmlinuz-$kernel_version"
+sudo -n install -m 0400 -o "$(id -u)" -g "$(id -g)" "$kernel" "$kernel_copy"
+sudo -n cmp -s "$kernel" "$kernel_copy"
+test -r "$kernel_copy" && test ! -L "$kernel_copy"
+sha256sum "$kernel_copy"
 # Unprivileged, network-disabled appliance; fail closed if unavailable.
-timeout 300s env -u PYTHONPATH LIBGUESTFS_BACKEND_SETTINGS=force_tcg /usr/bin/python3 tools/image-audit.py "$image"
+# https://libguestfs.org/supermin.1.html (kernel selection environment variables)
+timeout 300s env -u PYTHONPATH LIBGUESTFS_BACKEND_SETTINGS=force_tcg \
+    SUPERMIN_KERNEL="$kernel_copy" SUPERMIN_MODULES="$modules" \
+    SUPERMIN_KERNEL_VERSION="$kernel_version" /usr/bin/python3 tools/image-audit.py "$image"
 python3 tools/boot-smoke.py "$image" /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd
