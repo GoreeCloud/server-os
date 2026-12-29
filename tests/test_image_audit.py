@@ -1,4 +1,7 @@
+import contextlib
 import importlib.util
+import io
+import os
 from pathlib import Path
 import stat
 import tempfile
@@ -99,6 +102,46 @@ class AuditTests(unittest.TestCase):
                 M.inspect(Path("/test.raw"))
         g.mount_ro.assert_not_called()
         g.close.assert_called_once_with()
+
+    def test_failed_stage_is_reported_without_guest_or_api_details(self):
+        g = MagicMock()
+        g.launch.side_effect = RuntimeError("synthetic sensitive API detail")
+        module = MagicMock()
+        module.GuestFS.return_value = g
+        hosted = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
+                  "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64",
+                  "GITHUB_REPOSITORY": "GoreeCloud/server-os"}
+        with tempfile.TemporaryDirectory() as d:
+            image = Path(d) / "fixture.raw"
+            image.write_bytes(b"synthetic non-image")
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with patch.dict(sys.modules, {"guestfs": module}), patch.dict(os.environ, hosted), \
+                 patch.object(sys, "argv", ["image-audit.py", str(image)]), \
+                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                self.assertEqual(M.main(), 1)
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertIn("Image inspection stage: launch-appliance", stderr.getvalue())
+            self.assertNotIn("detect-debian-root", stderr.getvalue())
+            self.assertNotIn("synthetic sensitive API detail", stderr.getvalue())
+            self.assertNotIn(str(image), stderr.getvalue())
+            self.assertIn("no security qualification", stderr.getvalue())
+            g.close.assert_called_once_with()
+            g.mount_ro.assert_not_called()
+
+    def test_stage_labels_on_success_preserve_read_only_policy(self):
+        g = MagicMock()
+        g.inspect_os.return_value = ["/dev/sda2"]
+        g.inspect_get_distro.return_value = "debian"
+        module = MagicMock()
+        module.GuestFS.return_value = g
+        stages = []
+        with patch.dict(sys.modules, {"guestfs": module}), patch.object(M, "check_root", return_value={"ok": True}):
+            self.assertEqual(M.inspect(Path("/test.raw"), report=stages.append), {"ok": True})
+        self.assertEqual(stages, ["load-adapter", "create-appliance", "configure-read-only-appliance",
+                                  "launch-appliance", "detect-debian-root", "mount-root-read-only",
+                                  "check-root-policy", "shutdown-appliance"])
+        g.set_network.assert_called_once_with(False)
+        g.add_drive_opts.assert_called_once_with("/test.raw", format="raw", readonly=True)
 
     def test_symlink_image(self):
         with tempfile.TemporaryDirectory() as d:

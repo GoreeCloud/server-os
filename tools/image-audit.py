@@ -99,22 +99,31 @@ def safe_image(value):
     return path
 
 
-def inspect(path):
+def inspect(path, report=lambda stage: None):
+    # Report only fixed stage labels, never exception text or guest data.
+    report("load-adapter")
     import guestfs
+    report("create-appliance")
     g = guestfs.GuestFS(python_return_dict=True)
     try:
+        report("configure-read-only-appliance")
         g.set_trace(False)
         g.set_verbose(False)
         g.set_backend("direct")
         g.set_network(False)
         g.set_memsize(1024)
         g.add_drive_opts(str(path), format="raw", readonly=True)
+        report("launch-appliance")
         g.launch()
+        report("detect-debian-root")
         roots = g.inspect_os()
         if len(roots) != 1 or g.inspect_get_distro(roots[0]) != "debian":
             raise ValueError("expected one Debian root")
+        report("mount-root-read-only")
         g.mount_ro(roots[0], "/")
+        report("check-root-policy")
         result = check_root(g)
+        report("shutdown-appliance")
         g.umount_all()
         g.shutdown()
         return result
@@ -132,10 +141,15 @@ def main():
     }.items()):
         print("Refusing outside hosted image qualification", file=sys.stderr)
         return 2
+    def stage(label):
+        print("Image inspection stage: " + label, file=sys.stderr, flush=True)
+
     try:
+        stage("validate-image-and-digest")
         path = safe_image(sys.argv[1])
         before = digest(path)
-        checks = inspect(path)
+        checks = inspect(path, report=stage)
+        stage("verify-image-unchanged")
         unchanged = before == digest(path)
         print(json.dumps({"schema": 1, "scope": "offline-core-image-policy",
                           "image_sha256": before, "image_unchanged": unchanged,
