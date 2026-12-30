@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import statistics
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,10 @@ import time
 
 LIMIT = 4 * 1024 * 1024
 SECONDS = 180
+TRIALS = 3
+BOOT_BUDGET_SECONDS = 120
+IMAGE_BUDGET_BYTES = 2 * 1024**3
+ALLOCATED_BUDGET_BYTES = 1536 * 1024**2
 EXPECTED = {"schema": 1, "command": "status", "marker": "matching",
             "scope": "development-image-marker", "readiness": "unverified",
             "boot_integrity": None, "mutation": False}
@@ -53,9 +58,9 @@ def safe_file(value):
         raise ValueError("expected a regular file without QEMU option delimiters")
     return p
 
-def boot(image, code, variables):
-    before = digest(image)
+def observe_boot(image, code, variables):
     found = False
+    elapsed = None
     with tempfile.TemporaryDirectory(prefix="gc-os-boot-") as tmp:
         t = Path(tmp)
         vars_copy = t / "vars.fd"
@@ -68,6 +73,7 @@ def boot(image, code, variables):
                    "-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={code}",
                    "-drive", f"if=pflash,unit=1,format=raw,file={vars_copy}",
                    "-drive", f"if=virtio,format=raw,snapshot=on,file={image}"]
+            started = time.monotonic()
             with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log,
                                   stderr=subprocess.STDOUT) as guest:
                 try:
@@ -77,7 +83,10 @@ def boot(image, code, variables):
                             break
                         with (t / "serial.log").open("rb") as read:
                             found = marker_seen(read.read(LIMIT + 1))
-                        if found or guest.poll() is not None:
+                        if found:
+                            elapsed = time.monotonic() - started
+                            break
+                        if guest.poll() is not None:
                             break
                         time.sleep(1)
                 finally:
@@ -88,12 +97,48 @@ def boot(image, code, variables):
                         except subprocess.TimeoutExpired:
                             guest.kill()
                             guest.wait()
-    unchanged = before == digest(image)
-    print(json.dumps({"schema": 1, "image_sha256": before,
+    return elapsed
+
+def measurements(samples, logical, allocated):
+    complete = len(samples) == TRIALS and all(
+        type(v) in (int, float) and 0 < v <= SECONDS for v in samples)
+    within = complete and max(samples) <= BOOT_BUDGET_SECONDS
+    return {
+        "trials": len(samples),
+        "boot_to_marker_seconds": samples,
+        "median_seconds": round(statistics.median(samples), 3) if complete else None,
+        "max_seconds": max(samples) if complete else None,
+        "image_logical_bytes": logical,
+        "image_allocated_bytes": allocated,
+        "budget": {"max_seconds": BOOT_BUDGET_SECONDS,
+                   "logical_bytes": IMAGE_BUDGET_BYTES,
+                   "allocated_bytes": ALLOCATED_BUDGET_BYTES},
+        "development_budget_pass": bool(within and
+             0 < logical <= IMAGE_BUDGET_BYTES and
+             0 < allocated <= ALLOCATED_BUDGET_BYTES),
+        "guest_ram_mib": 2048, "guest_vcpu": 2, "accelerator": "tcg",
+        "release_optimization_qualified": False,
+    }
+
+def boot(image, code, variables):
+    before = digest(image)
+    info = image.stat()
+    samples = []
+    unchanged = True
+    for _ in range(TRIALS):
+        elapsed = observe_boot(image, code, variables)
+        samples.append(round(elapsed, 3) if elapsed is not None else None)
+        unchanged = unchanged and before == digest(image)
+        if elapsed is None or not unchanged:
+            break
+    result = measurements(samples, info.st_size, info.st_blocks * 512)
+    found = len(samples) == TRIALS and all(v is not None for v in samples)
+    print(json.dumps({"schema": 2, "image_sha256": before,
                       "image_unchanged": unchanged, "serial_marker_seen": found,
                       "network": "none", "firmware": "UEFI",
-                      "attestation": False, "readiness": "unverified"}, sort_keys=True))
-    return 0 if found and unchanged else 1
+                      "attestation": False, "readiness": "unverified",
+                      "measurements": result}, sort_keys=True))
+    return 0 if found and unchanged and result["development_budget_pass"] else 1
 
 def main():
     if len(sys.argv) != 4:

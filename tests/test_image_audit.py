@@ -44,6 +44,25 @@ class Fixture:
 class AuditTests(unittest.TestCase):
     def test_baseline(self):
         self.assertTrue(all(M.check_root(Fixture()).values()))
+    def test_machine_identity_uninitialized(self):
+        g = Fixture()
+        g.dirs["/etc"].append("machine-id")
+        for value in (b"", b"uninitialized\n"):
+            g.files["/etc/machine-id"] = value
+            self.assertTrue(M.check_root(g)["machine_id_uninitialized"])
+
+    def test_machine_identity_preassigned(self):
+        g = Fixture()
+        g.dirs["/etc"].append("machine-id")
+        g.files["/etc/machine-id"] = b"0123456789abcdef0123456789abcdef\n"
+        self.assertFalse(M.check_root(g)["machine_id_uninitialized"])
+
+    def test_machine_identity_link_refused(self):
+        g = Fixture()
+        g.dirs["/etc"].append("machine-id")
+        g.links["/etc/machine-id"] = "/other"
+        self.assertFalse(M.check_root(g)["machine_id_uninitialized"])
+
     def test_blank_password(self):
         self.assertFalse(M.accounts_ok(PASSWD, SHADOW.replace(b"root:!:", b"root::")))
     def test_hash_password(self):

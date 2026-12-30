@@ -65,6 +65,15 @@ def bounded_read(g, path):
     return data
 
 
+def uninitialized_machine_id(g):
+    path = "/etc/machine-id"
+    if "machine-id" not in g.ls("/etc"):
+        return True
+    info = g.lstatns(path)
+    if not stat.S_ISREG(info["st_mode"]) or info["st_size"] not in (0, 14):
+        return False
+    return g.read_file(path) in (b"", b"uninitialized\n")
+
 def check_root(g):
     if not all(directory(g, p) for p in (
         "/etc", "/etc/ssh", "/etc/ssh/sshd_config.d", "/etc/systemd",
@@ -74,6 +83,7 @@ def check_root(g):
     root_ssh_absent = ".ssh" not in g.ls("/root")
     home_empty = not g.ls("/home")
     return {
+        "machine_id_uninitialized": uninitialized_machine_id(g),
         "accounts_locked": accounts_ok(bounded_read(g, "/etc/passwd"),
                                        bounded_read(g, "/etc/shadow")),
         "ssh_masks": all(

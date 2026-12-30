@@ -56,5 +56,25 @@ class BootMarkerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 M.safe_file(str(link))
 
+    def test_development_measurements(self):
+        r = M.measurements([25.0, 30.0, 40.0], 1024**3, 700 * 1024**2)
+        self.assertTrue(r["development_budget_pass"])
+        self.assertEqual(r["median_seconds"], 30.0)
+        self.assertFalse(r["release_optimization_qualified"])
+
+    def test_slow_trial_fails_budget(self):
+        self.assertFalse(M.measurements([25.0, 30.0, 121.0], 1024**3,
+                         700 * 1024**2)["development_budget_pass"])
+
+    def test_incomplete_trial_fails_budget(self):
+        self.assertFalse(M.measurements([25.0, None], 1024**3,
+                         700 * 1024**2)["development_budget_pass"])
+
+    def test_storage_budget(self):
+        self.assertFalse(M.measurements([25.0, 30.0, 40.0], 3 * 1024**3,
+                         700 * 1024**2)["development_budget_pass"])
+        self.assertFalse(M.measurements([25.0, 30.0, 40.0], 2 * 1024**3,
+                         2 * 1024**3)["development_budget_pass"])
+
 if __name__ == "__main__":
     unittest.main()
