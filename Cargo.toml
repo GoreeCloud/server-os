@@ -1,0 +1,9 @@
+[package]
+name = "gc-os"
+version = "0.1.0-dev.1"
+edition = "2021"
+rust-version = "1.85"
+license = "Apache-2.0"
+description = "Read-only GoreeCloud Server OS foundation CLI"
+[profile.release]
+strip = true
