@@ -63,6 +63,50 @@ class AuditTests(unittest.TestCase):
         g.links["/etc/machine-id"] = "/other"
         self.assertFalse(M.check_root(g)["machine_id_uninitialized"])
 
+    def package_fixture(self):
+        names = ["systemd", "linux-image-amd64", "openssh-server", "systemd-boot",
+                 "systemd-ukify", "dracut", "dbus", "iproute2"]
+        return "\n\n".join(f"Package: {n}\nStatus: install ok installed\n"
+                            "Architecture: amd64\nVersion: 1:2.0-1\n"
+                            "Description: synthetic\n continued"
+                            for n in names).encode()
+
+    def test_package_inventory(self):
+        result = M.package_inventory(self.package_fixture())
+        self.assertEqual(len(result), 8)
+        self.assertEqual(result[0]["name"], "dbus")
+        self.assertEqual(result[0]["source_version"], "1:2.0-1")
+
+    def test_package_source_version(self):
+        raw = self.package_fixture().replace(b"Package: systemd\n",
+                         b"Package: systemd\nSource: systemd (257.1-1)\n")
+        r = next(x for x in M.package_inventory(raw) if x["name"] == "systemd")
+        self.assertEqual(r["source_version"], "257.1-1")
+
+    def test_package_duplicate(self):
+        with self.assertRaises(ValueError):
+            M.package_inventory(self.package_fixture() + b"\n\n" + self.package_fixture())
+
+    def test_package_invalid_status(self):
+        with self.assertRaises(ValueError):
+            M.package_inventory(self.package_fixture().replace(b"ok installed", b"ok unpacked"))
+
+    def test_package_unexpected_arch(self):
+        with self.assertRaises(ValueError):
+            M.package_inventory(self.package_fixture().replace(b"amd64", b"arm64"))
+
+    def test_package_missing_required(self):
+        with self.assertRaises(ValueError):
+            M.package_inventory(self.package_fixture().replace(b"Package: systemd\n", b"Package: other\n"))
+
+    def test_package_malformed_identifier(self):
+        with self.assertRaises(ValueError):
+            M.package_inventory(self.package_fixture().replace(b"1:2.0-1", b"invalid version"))
+
+    def test_package_db_size(self):
+        with self.assertRaises(ValueError):
+            M.package_inventory(b"x" * (M.MAX_PACKAGE_DB + 1))
+
     def test_blank_password(self):
         self.assertFalse(M.accounts_ok(PASSWD, SHADOW.replace(b"root:!:", b"root::")))
     def test_hash_password(self):

@@ -7,12 +7,18 @@ Never print guest account records, keys, paths from the guest or API errors.
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import sys
 
 MAX_FILE = 64 * 1024
 MAX_IMAGE = 4 * 1024**3
+MAX_PACKAGE_DB = 8 * 1024**2
+MAX_PACKAGES = 2048
+PACKAGE = re.compile(r'[a-z0-9][a-z0-9+.-]{1,127}', re.ASCII)
+VERSION = re.compile(r'[0-9][a-zA-Z0-9.+:~\-]{0,127}', re.ASCII)
+SOURCE = re.compile(r'([a-z0-9][a-z0-9+.-]{1,127})(?: \(([0-9][a-zA-Z0-9.+:~\-]{0,127})\))?', re.ASCII)
 SSH_POLICY = (b"PermitRootLogin no\nPasswordAuthentication no\n"
               b"KbdInteractiveAuthentication no\nPubkeyAuthentication yes\n"
               b"PermitEmptyPasswords no\nDisableForwarding yes\n")
@@ -113,7 +119,59 @@ def safe_image(value):
     return path
 
 
-def inspect(path, report=lambda stage: None):
+def package_inventory(raw):
+    """Extract only bounded public Debian package identifiers, not raw guest data."""
+    if not 0 < len(raw) <= MAX_PACKAGE_DB:
+        raise ValueError("package database size")
+    records = {}
+    required = {"systemd", "linux-image-amd64", "openssh-server", "systemd-boot",
+                "systemd-ukify", "dracut", "dbus", "iproute2"}
+    paragraphs = raw.decode("utf-8").split("\n\n")
+    for paragraph in paragraphs:
+        if not paragraph.strip():
+            continue
+        fields = {}
+        for line in paragraph.splitlines():
+            if line.startswith((" ", "\t")):
+                continue
+            key, separator, value = line.partition(":")
+            if not separator or not key or key in fields:
+                raise ValueError("invalid package record")
+            fields[key] = value.strip()
+        status = fields.get("Status", "")
+        if status in {"deinstall ok config-files", "purge ok not-installed"}:
+            continue
+        if status not in {"install ok installed", "hold ok installed"}:
+            raise ValueError("package not fully installed")
+        name, version, arch = (fields.get(k, "") for k in ("Package", "Version", "Architecture"))
+        source = SOURCE.fullmatch(fields.get("Source", name))
+        if not (PACKAGE.fullmatch(name) and VERSION.fullmatch(version)
+                and arch in ("amd64", "all") and source):
+            raise ValueError("invalid package identifier")
+        key = (name, arch)
+        if key in records or len(records) >= MAX_PACKAGES:
+            raise ValueError("duplicate or excessive packages")
+        records[key] = {"name": name, "version": version, "arch": arch,
+                        "source": source[1], "source_version": source[2] or version}
+    if not required.issubset({name for name, _ in records}):
+        raise ValueError("required package absent")
+    return [records[key] for key in sorted(records)]
+
+
+def read_package_inventory(g):
+    if not all(directory(g, p) for p in ("/var", "/var/lib", "/var/lib/dpkg")):
+        raise ValueError("unexpected package database path")
+    path = "/var/lib/dpkg/status"
+    info = g.lstatns(path)
+    if not stat.S_ISREG(info["st_mode"]) or not 0 < info["st_size"] <= MAX_PACKAGE_DB:
+        raise ValueError("invalid package database")
+    raw = g.read_file(path)
+    if len(raw) != info["st_size"]:
+        raise ValueError("package database size mismatch")
+    return package_inventory(raw)
+
+
+def inspect(path, report=lambda stage: None, inventory=None):
     # Report only fixed stage labels, never exception text or guest data.
     report("load-adapter")
     import guestfs
@@ -137,6 +195,9 @@ def inspect(path, report=lambda stage: None):
         g.mount_ro(roots[0], "/")
         report("check-root-policy")
         result = check_root(g)
+        if inventory is not None:
+            report("read-installed-package-inventory")
+            inventory.extend(read_package_inventory(g))
         report("shutdown-appliance")
         g.umount_all()
         g.shutdown()
@@ -162,12 +223,19 @@ def main():
         stage("validate-image-and-digest")
         path = safe_image(sys.argv[1])
         before = digest(path)
-        checks = inspect(path, report=stage)
+        packages = []
+        checks = inspect(path, report=stage, inventory=packages)
         stage("verify-image-unchanged")
         unchanged = before == digest(path)
+        package_bytes = json.dumps(packages, sort_keys=True, separators=(",", ":")).encode("ascii")
         print(json.dumps({"schema": 1, "scope": "offline-core-image-policy",
                           "image_sha256": before, "image_unchanged": unchanged,
-                          "checks": checks, "runtime_qualified": False}, sort_keys=True))
+                          "checks": checks, "runtime_qualified": False,
+                          "package_inventory_count": len(packages),
+                          "package_inventory_sha256": hashlib.sha256(package_bytes).hexdigest()}, sort_keys=True))
+        if unchanged and all(checks.values()):
+            print(json.dumps({"schema": 1, "scope": "installed-debian-package-inventory",
+                              "image_sha256": before, "packages": packages}, sort_keys=True))
         return 0 if unchanged and all(checks.values()) else 1
     except (OSError, RuntimeError, ValueError, ImportError, KeyError, OverflowError):
         print("Image inspection refused or unavailable; no security qualification",
